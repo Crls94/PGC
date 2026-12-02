@@ -90,8 +90,45 @@ npm.cmd run dev -- --port 5181 --strictPort
 - **Registro** desde la pantalla de acceso: siempre crea un **ANALISTA** (contraseña de
   8 caracteres como mínimo). El rol enviado por el cliente se ignora.
 - **REVISOR / ADMIN:** no se crean por la API. Registra la cuenta y cambia su `rol` en la base,
-  por ejemplo con `npm.cmd run prisma:studio` (desde `backend`) → tabla `usuarios`.
+  por ejemplo con `npm.cmd run prisma:studio` (desde `backend`) → tabla `usuarios`, o carga
+  las cuentas de demo con el seed (apartado 7).
 - Tras 5 intentos fallidos de inicio de sesión de una cuenta, la API responde 429 hasta 15 minutos (el límite vive en memoria y se reinicia con la API).
+
+### 7. Datos de ejemplo (seed): 5 documentos y cuentas de demo
+
+`backend/prisma/seed.ts` carga 5 documentos publicados, 5 categorías, etiquetas y una
+propuesta pendiente sobre «Guía de Arquitectura de Microservicios», lista para revisar.
+
+> ⚠️ **El seed BORRA todos los datos de la base de destino (usuarios incluidos)** antes de
+> cargar los de ejemplo. Úsalo solo en una base local de desarrollo o de demo.
+
+Antes de borrar nada, exige tres condiciones; si falta alguna, se detiene con un mensaje
+que indica cuál:
+
+| Condición | Para qué |
+| :--- | :--- |
+| `NODE_ENV` distinto de `production` | No se ejecuta nunca en producción. |
+| `PGC_SEED_CONFIRMAR` = nombre exacto de la base (p. ej. `gestion_conocimiento_db`) | Confirmar a propósito qué base se va a vaciar. |
+| `PGC_SEED_PASSWORD` = contraseña de las cuentas de demo | Sin valor por defecto. Misma política que el registro: de 8 caracteres a 72 bytes. |
+
+```powershell
+cd backend
+$env:PGC_SEED_CONFIRMAR = 'gestion_conocimiento_db'
+$env:PGC_SEED_PASSWORD  = '<elige una contraseña de 8+ caracteres>'
+npx prisma db seed
+Remove-Item Env:PGC_SEED_PASSWORD   # no dejarla en la sesión
+```
+
+Cuentas de demo que crea (todas con la contraseña de `PGC_SEED_PASSWORD`):
+
+| Correo | Rol | Uso en la demo |
+| :--- | :--- | :--- |
+| `admin@hitss.com` | ADMIN | Todo, salvo decidir sobre sus propias propuestas o publicar lo propio. |
+| `revisor@hitss.com` | REVISOR | Autor de los 5 documentos; aprueba, rechaza o devuelve propuestas ajenas. |
+| `analista@hitss.com` | ANALISTA | Autor de la propuesta pendiente; crea borradores y propone cambios. |
+
+La contraseña no se guarda en el repositorio: compártela con el equipo por un canal privado.
+Prisma también ejecuta el seed tras `npx prisma migrate reset`, con las mismas condiciones.
 
 ## Demo con datos de ejemplo (cuentas demo)
 

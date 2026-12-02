@@ -4,9 +4,23 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 // El seed BORRA todos los datos (usuarios incluidos) antes de cargar los de ejemplo.
-// Solo se ejecuta si se confirma explícitamente el nombre de la base de destino:
-//   $env:PGC_SEED_CONFIRMAR = 'gestion_conocimiento_db'; npx prisma db seed
-function confirmarBaseDestino(): void {
+// Antes de tocar nada exige, en este orden:
+//   1. que NODE_ENV no sea "production";
+//   2. PGC_SEED_CONFIRMAR igual al nombre de la base de destino;
+//   3. PGC_SEED_PASSWORD con la contraseña de las cuentas de demo (sin valor por defecto).
+// Ejemplo (PowerShell):
+//   $env:PGC_SEED_CONFIRMAR = 'gestion_conocimiento_db'; $env:PGC_SEED_PASSWORD = '<contraseña>'; npx prisma db seed
+
+// Misma política que el registro (auth.controller.ts): 8 caracteres como mínimo y, por
+// bcrypt, 72 bytes como máximo.
+const PASSWORD_MIN = 8;
+const PASSWORD_MAX_BYTES = 72;
+
+function validarEntorno(): { password: string } {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("El seed borra todos los datos y no se ejecuta con NODE_ENV=production.");
+  }
+
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL no está definida.");
   const base = new URL(url).pathname.slice(1);
@@ -15,10 +29,22 @@ function confirmarBaseDestino(): void {
       `El seed borra todos los datos de "${base}". Para continuar, define PGC_SEED_CONFIRMAR="${base}".`,
     );
   }
+
+  const password = process.env.PGC_SEED_PASSWORD;
+  if (!password) {
+    throw new Error("Define PGC_SEED_PASSWORD con la contraseña de las cuentas de demo (no hay valor por defecto).");
+  }
+  if (password.length < PASSWORD_MIN) {
+    throw new Error(`PGC_SEED_PASSWORD debe tener al menos ${PASSWORD_MIN} caracteres, como exige el registro.`);
+  }
+  if (Buffer.byteLength(password, "utf8") > PASSWORD_MAX_BYTES) {
+    throw new Error(`PGC_SEED_PASSWORD es demasiado larga (máximo ${PASSWORD_MAX_BYTES} bytes).`);
+  }
+  return { password };
 }
 
 async function main() {
-  confirmarBaseDestino();
+  const { password } = validarEntorno();
   console.log("🌱 Iniciando carga y actualización de datos (seed)...");
 
   // 1. Limpiar datos previos
@@ -32,7 +58,7 @@ async function main() {
   await prisma.usuario.deleteMany();
 
   // 2. Crear Usuarios (Roles oficiales del organigrama)
-  const passwordComun = await bcrypt.hash("123456", 10);
+  const passwordComun = await bcrypt.hash(password, 10);
 
   const admin = await prisma.usuario.create({
     data: {
