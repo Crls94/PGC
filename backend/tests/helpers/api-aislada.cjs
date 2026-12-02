@@ -70,7 +70,10 @@ async function iniciarApiAislada(t, { port }) {
     return { contenido: doc.contenidoActual, estado: doc.estado, versiones: await prisma.version.count({ where: { documentoId: id } }) };
   }
 
-  return { prisma, request, makeUser, makeDoc, estadoDoc };
+  /** Marca para limpieza un usuario creado por la API (p. ej. con /auth/register). */
+  const limpiarAlFinal = (id) => userIds.push(id);
+
+  return { prisma, request, makeUser, makeDoc, estadoDoc, limpiarAlFinal };
 }
 
 module.exports = { iniciarApiAislada };

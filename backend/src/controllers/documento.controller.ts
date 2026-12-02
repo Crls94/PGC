@@ -92,7 +92,7 @@ export async function listarDocumentos(req: AuthRequest, res: Response): Promise
     });
   } catch (error: any) {
     console.error("Error al listar documentos:", error);
-    res.status(500).json({ message: "Error al obtener documentos", error: error.message });
+    res.status(500).json({ message: "Error al obtener documentos" });
   }
 }
 
@@ -156,7 +156,7 @@ export async function obtenerDocumentoPorId(req: AuthRequest, res: Response): Pr
     });
   } catch (error: any) {
     console.error("Error al obtener documento:", error);
-    res.status(500).json({ message: "Error al obtener documento", error: error.message });
+    res.status(500).json({ message: "Error al obtener documento" });
   }
 }
 
@@ -239,8 +239,13 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
       documento: resultado,
     });
   } catch (error: any) {
+    // Categoría o documento relacionado inexistente (clave foránea) o relación repetida.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2003", "P2002"].includes(error.code)) {
+      res.status(400).json({ message: "La categoría o algún documento relacionado no existe o está repetido" });
+      return;
+    }
     console.error("Error al crear documento:", error);
-    res.status(500).json({ message: "Error al crear documento", error: error.message });
+    res.status(500).json({ message: "Error al crear documento" });
   }
 }
 
@@ -320,7 +325,7 @@ export async function eliminarDocumento(req: AuthRequest, res: Response): Promis
     res.json({ message: "Documento eliminado correctamente" });
   } catch (error: any) {
     console.error("Error al eliminar documento:", error);
-    res.status(500).json({ message: "Error al eliminar documento", error: error.message });
+    res.status(500).json({ message: "Error al eliminar documento" });
   }
 }
 
@@ -346,7 +351,7 @@ export async function obtenerHistorialVersiones(req: AuthRequest, res: Response)
     res.json({ versiones });
   } catch (error: any) {
     console.error("Error al obtener versiones:", error);
-    res.status(500).json({ message: "Error al obtener versiones", error: error.message });
+    res.status(500).json({ message: "Error al obtener versiones" });
   }
 }
 
@@ -408,7 +413,7 @@ export async function compararVersiones(req: AuthRequest, res: Response): Promis
     });
   } catch (error: any) {
     console.error("Error al comparar versiones:", error);
-    res.status(500).json({ message: "Error al comparar versiones", error: error.message });
+    res.status(500).json({ message: "Error al comparar versiones" });
   }
 }
 
