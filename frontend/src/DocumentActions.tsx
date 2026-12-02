@@ -4,7 +4,7 @@ import type { Documento, EstadoDocumento, PermisosDocumento, Usuario, VersionDoc
 
 const ESTADOS: Record<EstadoDocumento, string> = { BORRADOR: 'Borrador', EN_REVISION: 'En revisión', PUBLICADO: 'Publicado', OBSOLETO: 'Obsoleto' };
 // Sin permisos calculados por el backend no se ofrece ninguna acción.
-const SIN_PERMISOS: PermisosDocumento = { editar: false, eliminar: false, restaurar: false, estadosPermitidos: [] };
+const SIN_PERMISOS: PermisosDocumento = { editar: false, eliminar: false, restaurar: false, proponer: false, estadosPermitidos: [] };
 
 export function DocumentActions({ doc, user, versions, refresh, fail }: {
   doc: Documento; user: Usuario; versions: VersionDocumento[];
@@ -91,7 +91,7 @@ export function DocumentActions({ doc, user, versions, refresh, fail }: {
       {newer && dirty && <button type="button" className="secondary" disabled={busy} onClick={useCurrent}>Descartar mi edición y cargar versión actual</button>}
     </form></details>}
     {permisos.estadosPermitidos.length > 0 && <details><summary>Cambiar estado</summary><form onSubmit={changeState}>
-      <p>Estado actual: {ESTADOS[doc.estado]}. El cambio queda registrado como una nueva versión del historial.</p>
+      <p>Estado actual: {ESTADOS[doc.estado]}. El cambio queda registrado con su autor y motivo; no crea una nueva versión del contenido.</p>
       <label>Nuevo estado<select name="estadoNuevo" value={nextState} onChange={e => setNextState(e.target.value as EstadoDocumento | '')} disabled={busy} required>
         <option value="">Selecciona un estado</option>
         {permisos.estadosPermitidos.map(estado => <option key={estado} value={estado}>{ESTADOS[estado]}</option>)}
@@ -99,7 +99,9 @@ export function DocumentActions({ doc, user, versions, refresh, fail }: {
       <label>Motivo (opcional)<input name="motivoEstado" value={stateReason} onChange={e => setStateReason(e.target.value)} disabled={busy} /></label>
       <button disabled={busy || !nextState || expected == null}>{busy ? 'Guardando…' : 'Cambiar estado'}</button>
     </form></details>}
-    {!permisos.restaurar && <p className="muted">{user.rol === 'ANALISTA' ? 'Restaurar versiones requiere ser Revisor o Administrador.' : 'No puedes restaurar versiones de un borrador de otro usuario.'}</p>}
+    {!permisos.restaurar && <p className="muted">{doc.estado === 'BORRADOR'
+      ? 'Restaurar versiones de este borrador requiere ser su autor o Administrador.'
+      : 'Solo se restauran versiones de borradores. Para volver a un texto anterior, envía una propuesta de cambio.'}</p>}
     {permisos.restaurar && <details><summary>Restaurar una versión</summary>
       {versions.length === 0 && <p>No hay versiones cargadas para restaurar.</p>}
       {versions.map(v => <button className="secondary" key={v.id} disabled={busy} onClick={() => {

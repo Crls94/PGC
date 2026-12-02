@@ -9,7 +9,7 @@ const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/D
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 // Permisos que el backend calcula para un Analista sobre su propio borrador.
-const ownDraft = { editar: true, eliminar: true, restaurar: false, estadosPermitidos: ['EN_REVISION'] };
+const ownDraft = { editar: true, eliminar: true, restaurar: true, proponer: false, estadosPermitidos: ['EN_REVISION'] };
 const document = (n, permisos = ownDraft) => ({ id: 'doc', titulo: `Título ${n}`, contenidoActual: `Contenido ${n}`, actualizadoEn: `fecha-${n}`, estado: 'BORRADOR', autorId: 'user', versiones: [{ numeroVersion: n }], permisos });
 
 // Ejecuta el componente real con estado y efectos controlados, sin DOM ni red.
@@ -130,12 +130,19 @@ test('el selector de estado solo ofrece los estados permitidos y envía la versi
 });
 
 test('sin permisos no se ofrece editar, cambiar estado, restaurar ni eliminar', () => {
-  for (const permisos of [{ editar: false, eliminar: false, restaurar: false, estadosPermitidos: [] }, undefined]) {
+  for (const permisos of [{ editar: false, eliminar: false, restaurar: false, proponer: true, estadosPermitidos: [] }, undefined]) {
     const h = setup(); h.props.doc = { ...document(1), permisos, estado: 'PUBLICADO', autorId: 'otro' }; h.render();
     assert.equal(h.forms().length, 0);
     assert.equal(h.button('Eliminar documento'), undefined);
     assert.ok(h.nodes().some(n => n.props?.className === 'muted' && String(n.props.children).includes('envía una propuesta')));
+    // Un publicado no se restaura directamente: se explica que se vuelve atrás con una propuesta.
+    assert.ok(h.nodes().some(n => n.props?.className === 'muted' && String(n.props.children).includes('Solo se restauran versiones de borradores')));
   }
+});
+
+test('el autor de un borrador puede restaurar versiones', () => {
+  const h = setup();
+  assert.ok(h.nodes().some(n => n.type === 'summary' && n.props.children === 'Restaurar una versión'));
 });
 
 test('los campos se bloquean durante el guardado y se sincronizan al completarlo', async () => {

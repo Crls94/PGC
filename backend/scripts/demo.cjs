@@ -69,6 +69,16 @@ async function main() {
       if (!document) document = (await request('/documentos', {
         titulo: 'Guía de despliegue', contenido: 'DEMOSTRACIÓN PGC · FARO AZUL 42\n\n1. Compilar la aplicación de prueba.\n2. Aplicar las migraciones en la base de demo.\n3. Iniciar la API y comprobar el servicio.\n\nDatos ficticios: este documento no describe un despliegue de producción.',
       }, session.token)).documento;
+      // Las propuestas solo se hacen sobre documentos publicados: el analista lo envía a
+      // revisión y el revisor (otra persona) lo publica. Repetible: solo avanza lo pendiente.
+      const docPath = `/documentos/${document.id}`;
+      if (document.estado === 'BORRADOR') {
+        document = (await request(docPath, { estado: 'EN_REVISION', mensajeCambio: 'Listo para revisión' }, session.token, 'PUT')).documento;
+      }
+      if (document.estado === 'EN_REVISION') {
+        const reviewer = await request('/auth/login', { email: config.reviewerEmail, password: config.reviewerPassword });
+        document = (await request(docPath, { estado: 'PUBLICADO', mensajeCambio: 'Publicado para la demo' }, reviewer.token, 'PUT')).documento;
+      }
       config.documentId = document.id;
       writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
       console.log('Analista y documento preparados. Credenciales solo en', configPath);

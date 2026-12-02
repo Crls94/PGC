@@ -43,6 +43,7 @@ export interface PermisosDocumento {
   editar: boolean;
   eliminar: boolean;
   restaurar: boolean;
+  proponer: boolean;
   estadosPermitidos: EstadoDocumento[];
 }
 

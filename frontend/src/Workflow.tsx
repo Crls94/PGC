@@ -144,14 +144,18 @@ export function DocumentWorkflow({ initial, user, fail }: Props & { initial: Doc
       {loaded && proposals.length === 0 && <p>No hay propuestas.</p>}
       <ul className="document-proposals">{proposals.map(p => <li key={p.id}><StateBadge state={p.estado} /> · Base: {p.versionBase ?? 'desconocida'} · {p.mensaje} · {p.autor?.nombre}{p.revisor && <> · Revisó: {p.revisor.nombre}</>}{p.comentarioRevision && <p className="observation">Comentario: {p.comentarioRevision}</p>}{p.estado === 'DEVUELTA' && p.autorId === user.id && <Correction proposal={p} fail={fail} done={refresh} />}</li>)}</ul>
     </section>
-    <section className="workflow-section"><h2>Proponer cambio</h2>
+    {!doc.permisos?.proponer && <section className="workflow-section"><h2>Proponer cambio</h2>
+      <p className="muted">{doc.estado === 'PUBLICADO'
+        ? 'No tienes permiso para proponer cambios sobre este documento.'
+        : 'Las propuestas de cambio se envían sobre documentos publicados. Un borrador lo edita su autor directamente; en revisión u obsoleto el contenido es de solo lectura.'}</p></section>}
+    {doc.permisos?.proponer && <section className="workflow-section"><h2>Proponer cambio</h2>
       <p>Basado en la versión {base ?? '…'}. La revisión debe aprobarlo antes de cambiar el contenido vigente.</p>
       <form onSubmit={propose}>
         <label>Contenido propuesto<textarea value={draft} onChange={e => setDraft(e.target.value)} required rows={8} /></label>
         <label>Motivo del cambio<textarea value={reason} onChange={e => setReason(e.target.value)} required rows={2} /></label>
         <button disabled={busy || !loaded || base == null}>{busy ? 'Enviando…' : 'Enviar propuesta'}</button>
         <button className="secondary" type="button" disabled={busy || !loaded || !!loadError} onClick={() => { try { const snapshot = documentSnapshot(doc, versions); setDraft(snapshot.contenido); setBase(snapshot.versionBase); setConflict(''); setNotice('Borrador reemplazado por el contenido vigente mostrado.'); } catch (e) { fail(e); } }}>Usar contenido vigente como nuevo borrador</button>
-      </form></section>
+      </form></section>}
   </>;
 }
 
