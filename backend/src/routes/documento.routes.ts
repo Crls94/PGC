@@ -9,7 +9,7 @@ import {
   compararVersiones,
   restaurarVersion,
 } from "../controllers/documento.controller.js";
-import { authenticateToken, authorizeRoles } from "../middlewares/auth.middleware.js";
+import { authenticateToken } from "../middlewares/auth.middleware.js";
 
 const router = Router();
 
@@ -26,6 +26,7 @@ router.delete("/:id", eliminarDocumento);
 // Versionado y trazabilidad (Git-like)
 router.get("/:id/versiones", obtenerHistorialVersiones);
 router.get("/:id/diff", compararVersiones);
-router.post("/:id/restaurar/:versionId", authorizeRoles("REVISOR", "ADMIN"), restaurarVersion);
+// Los permisos de restauración dependen del estado y del autor (ver services/permisos.ts).
+router.post("/:id/restaurar/:versionId", restaurarVersion);
 
 export default router;

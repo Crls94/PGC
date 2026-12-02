@@ -3,21 +3,27 @@ import prisma from "../config/db.js";
 import { AuthRequest } from "../middlewares/auth.middleware.js";
 import { EstadoDocumento, Prisma } from "@prisma/client";
 import { diffLines, Change } from "diff";
-import { estadosPermitidos, permisosDocumento, puedeEditar, puedeEliminar, puedeRestaurar } from "../services/permisos.js";
+import { estadosPermitidos, filtroVisibles, permisosDocumento, puedeEditar, puedeEliminar, puedeRestaurar, puedeVer } from "../services/permisos.js";
 
 
 class DocumentError extends Error { constructor(public status: number, message: string) { super(message); } }
 function documentError(res: Response, error: unknown) {
   if (error instanceof DocumentError) { res.status(error.status).json({ message: error.message }); return; }
   if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2034', 'P2002'].includes(error.code)) {
-    res.status(409).json({ message: 'El documento cambi? durante la operaci?n. Recarga antes de continuar.' }); return;
+    res.status(409).json({ message: 'El documento cambió durante la operación. Recarga antes de continuar.' }); return;
   }
   console.error(error); res.status(500).json({ message: 'Error al modificar documento' });
 }
 function checkVersion(value: unknown, current: number) {
   if (value === undefined) return;
   if (!Number.isInteger(value) || Number(value) < 1) throw new DocumentError(400, 'versionEsperada debe ser un entero positivo');
-  if (value !== current) throw new DocumentError(409, 'El documento cambi?. Recarga la versi?n vigente antes de continuar.');
+  if (value !== current) throw new DocumentError(409, 'El documento cambió. Recarga la versión vigente antes de continuar.');
+}
+
+// Un documento que el usuario no puede ver se trata como inexistente (no revela borradores ajenos).
+async function documentoVisible(id: string, req: AuthRequest) {
+  const doc = await prisma.documento.findUnique({ where: { id }, select: { id: true, autorId: true, estado: true } });
+  return doc && puedeVer(doc, req.user!) ? doc : null;
 }
 
 function validText(value: unknown): value is string {
@@ -31,7 +37,7 @@ export async function listarDocumentos(req: AuthRequest, res: Response): Promise
     const categoriaId = req.query.categoriaId ? String(req.query.categoriaId) : undefined;
     const estado = req.query.estado ? String(req.query.estado) : undefined;
 
-    const whereClause: Prisma.DocumentoWhereInput = {};
+    const whereClause: Prisma.DocumentoWhereInput = { AND: [filtroVisibles(req.user!)] };
 
     if (estado && Object.values(EstadoDocumento).includes(estado as EstadoDocumento)) {
       whereClause.estado = estado as EstadoDocumento;
@@ -120,23 +126,31 @@ export async function obtenerDocumentoPorId(req: AuthRequest, res: Response): Pr
         documentosRelacionados: {
           include: {
             destino: {
-              select: { id: true, titulo: true, estado: true },
+              select: { id: true, titulo: true, estado: true, autorId: true },
             },
           },
+        },
+        cambiosEstado: {
+          orderBy: { creadoEn: "desc" },
+          select: { id: true, desde: true, hacia: true, motivo: true, creadoEn: true, autor: { select: { id: true, nombre: true } } },
         },
       },
     });
 
-    if (!documento) {
+    if (!documento || !puedeVer(documento, req.user!)) {
       res.status(404).json({ message: "Documento no encontrado" });
       return;
     }
 
+    const { documentosRelacionados, ...resto } = documento;
     res.json({
       documento: {
-        ...documento,
+        ...resto,
         etiquetas: documento.etiquetas.map((e) => e.etiqueta.nombre),
-        relaciones: documento.documentosRelacionados.map((r) => r.destino),
+        relaciones: documentosRelacionados
+          .map((r) => r.destino)
+          .filter((destino) => puedeVer(destino, req.user!))
+          .map(({ id: destinoId, titulo, estado }) => ({ id: destinoId, titulo, estado })),
         permisos: permisosDocumento(documento, req.user!),
       },
     });
@@ -149,7 +163,8 @@ export async function obtenerDocumentoPorId(req: AuthRequest, res: Response): Pr
 // 3. Crear documento y su versión 1 inicial
 export async function crearDocumento(req: AuthRequest, res: Response): Promise<void> {
   try {
-    const { titulo, contenido, categoriaId, estado, etiquetas, documentosRelacionadosIds } = req.body;
+    // Todo documento nace como borrador; se publica a través del flujo de revisión.
+    const { titulo, contenido, categoriaId, etiquetas, documentosRelacionadosIds } = req.body;
     const autorId = req.user!.id;
 
     if (!validText(titulo) || !validText(contenido)) {
@@ -161,10 +176,6 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
       res.status(400).json({ message: 'Las etiquetas deben ser una lista de textos' });
       return;
     }
-    if (estado !== undefined && !Object.values(EstadoDocumento).includes(estado)) {
-      res.status(400).json({ message: 'Estado inválido' });
-      return;
-    }
     const etiquetasNormalizadas = [...new Set<string>((etiquetas ?? []).map((e: string) => e.trim().toLowerCase()).filter(Boolean))];
 
     const resultado = await prisma.$transaction(async (tx) => {
@@ -173,7 +184,7 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
         data: {
           titulo: String(titulo).trim(),
           contenidoActual: contenido,
-          estado: req.user!.rol === "ANALISTA" ? EstadoDocumento.BORRADOR : (estado as EstadoDocumento) || EstadoDocumento.BORRADOR,
+          estado: EstadoDocumento.BORRADOR,
           categoriaId: categoriaId ? String(categoriaId) : null,
           autorId,
         },
@@ -233,7 +244,7 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
   }
 }
 
-// 4. Actualizar documento y generar nueva versión en historial
+// 4. Actualizar documento: editar contenido (nueva versión) y/o cambiar de estado (registro aparte)
 export async function actualizarDocumento(req: AuthRequest, res: Response): Promise<void> {
   try {
     const id = String(req.params.id);
@@ -241,28 +252,41 @@ export async function actualizarDocumento(req: AuthRequest, res: Response): Prom
     if ((titulo !== undefined && !validText(titulo)) || (contenido !== undefined && !validText(contenido))) {
       throw new DocumentError(400, 'El título y el contenido deben ser textos no vacíos');
     }
-    if (estado !== undefined && !Object.values(EstadoDocumento).includes(estado)) throw new DocumentError(400, 'Estado inv?lido');
+    if (estado !== undefined && !Object.values(EstadoDocumento).includes(estado)) throw new DocumentError(400, 'Estado inválido');
+    const editaContenido = titulo !== undefined || contenido !== undefined || categoriaId !== undefined;
     const result = await prisma.$transaction(async tx => {
       const doc = await tx.documento.findUnique({ where: { id }, include: { versiones: { orderBy: { numeroVersion: 'desc' }, take: 1 } } });
-      if (!doc) throw new DocumentError(404, 'Documento no encontrado');
-      if (!puedeEditar(doc, req.user!)) {
+      if (!doc || !puedeVer(doc, req.user!)) throw new DocumentError(404, 'Documento no encontrado');
+      const cambiaEstado = estado !== undefined && estado !== doc.estado;
+      if (!editaContenido && !cambiaEstado) throw new DocumentError(400, 'No hay cambios que guardar');
+      if (editaContenido && !puedeEditar(doc, req.user!)) {
         throw new DocumentError(403, doc.estado === 'BORRADOR'
           ? 'No puedes editar borradores de otro usuario'
-          : 'Un Analista solo edita directamente sus borradores. Para este documento envía una propuesta de cambio.');
+          : doc.estado === 'PUBLICADO'
+            ? 'Un documento publicado solo cambia mediante propuestas aprobadas.'
+            : doc.estado === 'EN_REVISION'
+              ? 'El documento está en revisión y su contenido está congelado. Retíralo a borrador para editarlo.'
+              : 'Un documento obsoleto es de solo lectura.');
       }
-      const cambiaEstado = estado !== undefined && estado !== doc.estado;
       if (cambiaEstado && !estadosPermitidos(doc, req.user!).includes(estado)) {
-        throw new DocumentError(403, `No tienes permiso para cambiar el documento de ${doc.estado} a ${estado}`);
+        throw new DocumentError(403, doc.estado === 'EN_REVISION' && estado === 'PUBLICADO' && doc.autorId === req.user!.id
+          ? 'No puedes publicar tu propio documento: debe hacerlo otro Revisor o Administrador.'
+          : `No tienes permiso para cambiar el documento de ${doc.estado} a ${estado}`);
       }
       const current = doc.versiones[0]?.numeroVersion ?? 1;
       checkVersion(versionEsperada, current);
       const nextContent = contenido ?? doc.contenidoActual;
       const documento = await tx.documento.update({ where: { id }, data: { titulo: titulo !== undefined ? String(titulo).trim() : doc.titulo, contenidoActual: nextContent, categoriaId: categoriaId !== undefined ? categoriaId || null : doc.categoriaId, estado: estado ?? doc.estado } });
-      const mensajePorDefecto = cambiaEstado ? `Cambio de estado: ${doc.estado} → ${estado}` : 'Actualización del documento';
-      const version = await tx.version.create({ data: { documentoId: id, numeroVersion: current + 1, contenido: nextContent, mensajeCambio: mensajeCambio || mensajePorDefecto, autorId: req.user!.id } });
-      return { documento, version };
+      // Solo el contenido genera versión: un cambio de estado no invalida la base de las propuestas.
+      const version = editaContenido
+        ? await tx.version.create({ data: { documentoId: id, numeroVersion: current + 1, contenido: nextContent, mensajeCambio: mensajeCambio || 'Actualización del documento', autorId: req.user!.id } })
+        : null;
+      const cambioEstado = cambiaEstado
+        ? await tx.cambioEstado.create({ data: { documentoId: id, desde: doc.estado, hacia: estado, motivo: typeof mensajeCambio === 'string' && mensajeCambio.trim() ? mensajeCambio.trim() : null, autorId: req.user!.id } })
+        : null;
+      return { documento, version, cambioEstado };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    res.json({ message: 'Documento actualizado y nueva versi?n registrada', ...result });
+    res.json({ message: result.version ? 'Documento actualizado y nueva versión registrada' : 'Estado del documento actualizado', ...result });
   } catch (error) { documentError(res, error); }
 }
 
@@ -271,7 +295,7 @@ export async function eliminarDocumento(req: AuthRequest, res: Response): Promis
   try {
     const id = String(req.params.id);
 
-    const doc = await prisma.documento.findUnique({ where: { id } });
+    const doc = await documentoVisible(id, req);
     if (!doc) {
       res.status(404).json({ message: "Documento no encontrado" });
       return;
@@ -304,6 +328,10 @@ export async function eliminarDocumento(req: AuthRequest, res: Response): Promis
 export async function obtenerHistorialVersiones(req: AuthRequest, res: Response): Promise<void> {
   try {
     const id = String(req.params.id);
+    if (!await documentoVisible(id, req)) {
+      res.status(404).json({ message: "Documento no encontrado" });
+      return;
+    }
 
     const versiones = await prisma.version.findMany({
       where: { documentoId: id },
@@ -334,6 +362,10 @@ export async function compararVersiones(req: AuthRequest, res: Response): Promis
       !Number.isSafeInteger(Number(v1)) || !Number.isSafeInteger(Number(v2)) ||
       Number(v1) > 2147483647 || Number(v2) > 2147483647) {
       res.status(400).json({ message: "v1 y v2 deben ser números de versión enteros positivos" });
+      return;
+    }
+    if (!await documentoVisible(id, req)) {
+      res.status(404).json({ message: "Documento no encontrado" });
       return;
     }
 
@@ -383,20 +415,23 @@ export async function compararVersiones(req: AuthRequest, res: Response): Promis
 // 8. Restaurar documento a una versión anterior
 export async function restaurarVersion(req: AuthRequest, res: Response): Promise<void> {
   try {
-    if (!['REVISOR', 'ADMIN'].includes(req.user!.rol)) throw new DocumentError(403, 'Restaurar requiere REVISOR o ADMIN');
     const id = String(req.params.id);
     const result = await prisma.$transaction(async tx => {
       const doc = await tx.documento.findUnique({ where: { id }, include: { versiones: { orderBy: { numeroVersion: 'desc' }, take: 1 } } });
-      if (!doc) throw new DocumentError(404, 'Documento no encontrado');
-      if (!puedeRestaurar(doc, req.user!)) throw new DocumentError(403, 'No puedes restaurar versiones de un borrador de otro usuario');
-      const target =await tx.version.findUnique({ where: { id: String(req.params.versionId) } });
-      if (!target || target.documentoId !== id) throw new DocumentError(404, 'Versi?n no encontrada para este documento');
+      if (!doc || !puedeVer(doc, req.user!)) throw new DocumentError(404, 'Documento no encontrado');
+      if (!puedeRestaurar(doc, req.user!)) {
+        throw new DocumentError(403, doc.estado === 'BORRADOR'
+          ? 'Solo el autor o un ADMIN puede restaurar versiones de este borrador'
+          : 'Solo se restauran versiones de borradores. Para cambiar un documento publicado, envía una propuesta de cambio.');
+      }
+      const target = await tx.version.findUnique({ where: { id: String(req.params.versionId) } });
+      if (!target || target.documentoId !== id) throw new DocumentError(404, 'Versión no encontrada para este documento');
       const current = doc.versiones[0]?.numeroVersion ?? 1;
       checkVersion(req.body?.versionEsperada, current);
       const documento = await tx.documento.update({ where: { id }, data: { contenidoActual: target.contenido } });
-      const version = await tx.version.create({ data: { documentoId: id, numeroVersion: current + 1, contenido: target.contenido, mensajeCambio: 'Restauraci?n a la versi?n ' + target.numeroVersion, autorId: req.user!.id } });
+      const version = await tx.version.create({ data: { documentoId: id, numeroVersion: current + 1, contenido: target.contenido, mensajeCambio: 'Restauración a la versión ' + target.numeroVersion, autorId: req.user!.id } });
       return { documento, version };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    res.json({ message: 'Versi?n restaurada y nueva versi?n registrada', ...result });
+    res.json({ message: 'Versión restaurada y nueva versión registrada', ...result });
   } catch (error) { documentError(res, error); }
 }

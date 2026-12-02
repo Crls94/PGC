@@ -42,6 +42,7 @@ model Usuario {
   versiones       Version[]          @relation("VersionAutor")
   propuestas      PropuestaCambio[]  @relation("PropuestaAutor")
   revisiones      PropuestaCambio[]  @relation("PropuestaRevisor")
+  cambiosEstado   CambioEstado[]     @relation("CambioEstadoAutor")
 
   @@map("usuarios")
 }
@@ -80,6 +81,7 @@ model Documento {
   versiones       Version[]
   propuestas      PropuestaCambio[]
   etiquetas       DocumentoEtiqueta[]
+  cambiosEstado   CambioEstado[]
 
   // Relaciones entre documentos (para conectar notas/conocimiento)
   documentosRelacionados DocumentoRelacion[] @relation("OrigenRelacion")
@@ -103,6 +105,24 @@ model Version {
 
   @@unique([documentoId, numeroVersion])
   @@map("versiones")
+}
+
+// Ciclo de vida del documento. Separado de Version para que un cambio de estado
+// no altere la versión de contenido (base de las propuestas pendientes).
+model CambioEstado {
+  id          String          @id @default(uuid())
+  documentoId String          @map("documento_id")
+  desde       EstadoDocumento
+  hacia       EstadoDocumento
+  motivo      String?
+  autorId     String          @map("autor_id")
+  creadoEn    DateTime        @default(now()) @map("creado_en")
+
+  documento   Documento       @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+  autor       Usuario         @relation("CambioEstadoAutor", fields: [autorId], references: [id])
+
+  @@index([documentoId, creadoEn])
+  @@map("cambios_estado")
 }
 
 model PropuestaCambio {
