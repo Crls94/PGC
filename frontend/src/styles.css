@@ -200,3 +200,31 @@ footer{padding:20px 16px}
 .review-grid>div{min-width:0}
 
 .document-proposals{list-style:none;padding:0}.document-proposals>li{padding:20px;border:1px solid var(--line);border-radius:6px;margin:12px 0}main:focus{outline:none}.diff-added:before{content:'+ ';font-weight:700}.diff-removed:before{content:'− ';font-weight:700}
+
+/* ── Espaciado integrado de upstream (e306011) ───────────────────────────
+   Solo propiedades de espaciado que el rediseño no había modificado; colores y
+   tipografía del rediseño se conservan. La cabecera y la navegación conservan el rediseño (la nav vive en la cabecera). */
+.eyebrow > span { height: 6px; }
+.status-description { min-height: 38px; line-height: 1.7; margin: 0 0 18px; }
+.demo form { margin: 22px 0; }
+.demo label { gap: 8px; margin-bottom: 16px; }
+.demo form label { margin-bottom: 0; }
+.demo input { padding: 12px 14px; }
+.demo select { padding: 12px 14px; }
+.demo textarea { padding: 12px 14px; line-height: 1.6; }
+.multi-select { min-height: 110px; padding: 8px; }
+.multi-select option { padding: 6px 10px; margin-bottom: 2px; }
+.tag-selector-group { display: grid; gap: 16px; }
+.filter-bar { margin: 22px 0 26px; }
+.filter-bar label { margin-bottom: 0; }
+.filter-bar .filter-button { margin: 0; height: 45px; }
+.error { margin: 16px 0; }
+.results p { margin: 6px 0 0; }
+.document > p { margin: 6px 0 0; }
+.actions { margin: 22px 0; }
+.compare-form { padding-top: 24px; margin-top: 24px; }
+.diff-result { margin-top: 20px; }
+@media (max-width: 760px) {
+  .session { gap: 8px; }
+  .status-card { padding: 22px; }
+}

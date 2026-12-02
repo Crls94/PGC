@@ -56,6 +56,7 @@ export async function register(req: Request, res: Response): Promise<void> {
         nombre: nombre.trim(),
         email: normalizarEmail(email),
         password: passwordHash,
+        // Todo registro público asigna estrictamente el rol ANALISTA (se ignora el rol enviado).
         rol: Rol.ANALISTA,
       },
       select: {

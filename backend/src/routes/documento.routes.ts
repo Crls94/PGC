@@ -26,7 +26,8 @@ router.delete("/:id", eliminarDocumento);
 // Versionado y trazabilidad (Git-like)
 router.get("/:id/versiones", obtenerHistorialVersiones);
 router.get("/:id/diff", compararVersiones);
-// Los permisos de restauración dependen del estado y del autor (ver services/permisos.ts).
+// Sin filtro por rol aquí: restaurar depende del estado y de la autoría, y esa regla vive
+// solo en services/permisos.ts (borradores, por su autor o ADMIN).
 router.post("/:id/restaurar/:versionId", restaurarVersion);
 
 export default router;

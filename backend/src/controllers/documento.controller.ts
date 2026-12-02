@@ -176,7 +176,13 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
       res.status(400).json({ message: 'Las etiquetas deben ser una lista de textos' });
       return;
     }
-    const etiquetasNormalizadas = [...new Set<string>((etiquetas ?? []).map((e: string) => e.trim().toLowerCase()).filter(Boolean))];
+    // Se conserva la capitalización escrita («API REST», «Docker») y se deduplica sin
+    // distinguir mayúsculas: gana la primera forma enviada.
+    const etiquetasNormalizadas = new Map<string, string>();
+    for (const nombre of (etiquetas ?? []) as string[]) {
+      const limpio = nombre.trim();
+      if (limpio && !etiquetasNormalizadas.has(limpio.toLowerCase())) etiquetasNormalizadas.set(limpio.toLowerCase(), limpio);
+    }
 
     const resultado = await prisma.$transaction(async (tx) => {
       // Crear el documento
@@ -202,21 +208,25 @@ export async function crearDocumento(req: AuthRequest, res: Response): Promise<v
       });
 
       // Asociar etiquetas si se proporcionaron
-      if (etiquetasNormalizadas.length > 0) {
-        for (const nombreEtiqueta of etiquetasNormalizadas) {
-          const etiqueta = await tx.etiqueta.upsert({
-            where: { nombre: String(nombreEtiqueta).trim().toLowerCase() },
-            create: { nombre: String(nombreEtiqueta).trim().toLowerCase() },
-            update: {},
-          });
+      for (const cleanName of etiquetasNormalizadas.values()) {
+        // Reutiliza una etiqueta existente aunque difiera en mayúsculas («docker» → «Docker»).
+        let etiqueta = await tx.etiqueta.findFirst({
+          where: { nombre: { equals: cleanName, mode: "insensitive" } },
+        });
 
-          await tx.documentoEtiqueta.create({
-            data: {
-              documentoId: nuevoDoc.id,
-              etiquetaId: etiqueta.id,
-            },
+        // upsert por nombre exacto: si otra petición la crea a la vez, no falla por duplicado.
+        if (!etiqueta) {
+          etiqueta = await tx.etiqueta.upsert({
+            where: { nombre: cleanName }, create: { nombre: cleanName }, update: {},
           });
         }
+
+        await tx.documentoEtiqueta.create({
+          data: {
+            documentoId: nuevoDoc.id,
+            etiquetaId: etiqueta.id,
+          },
+        });
       }
 
       // Asociar notas/documentos relacionados

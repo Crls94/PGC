@@ -50,6 +50,7 @@ export async function authenticateToken(
 
     next();
   } catch (error) {
+    // Token inválido o vencido → 401; un fallo de la base no se confunde con sesión inválida.
     if (error instanceof jwt.JsonWebTokenError) {
       res.status(401).json({ message: "Token inválido o expirado" });
     } else {
