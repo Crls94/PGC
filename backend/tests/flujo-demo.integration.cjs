@@ -38,6 +38,12 @@ test('crear → proponer → aprobar/rechazar → historial; conflictos y permis
   // Retirar únicamente el documento creado por esta ejecución y sus relaciones en cascada.
   createdId = id;
   const path = `/documentos/${id}`;
+  // Nace como borrador: no admite propuestas hasta que otra persona lo publique.
+  assert.equal(created.data.documento.estado, 'BORRADOR');
+  assert.equal((await req('/propuestas', 'POST', { documentoId: id, contenidoPropuesto: 'X', mensaje: 'Borrador', versionBase: 1 }, analyst.token)).status, 409);
+  assert.equal((await req(path, 'PUT', { estado: 'EN_REVISION', mensajeCambio: 'Listo para revisión' }, analyst.token)).status, 200);
+  assert.equal((await req(path, 'PUT', { estado: 'PUBLICADO' }, analyst.token)).status, 403);
+  assert.equal((await req(path, 'PUT', { estado: 'PUBLICADO', mensajeCambio: 'Revisado' }, reviewer.token)).status, 200);
   async function snapshot() {
     const d = await req(path, 'GET', undefined, analyst.token);
     const v = await req(`${path}/versiones`, 'GET', undefined, analyst.token);
@@ -47,6 +53,9 @@ test('crear → proponer → aprobar/rechazar → historial; conflictos y permis
   const initial = await snapshot();
   assert.equal(initial.documento.categoria.id, category.id);
   assert.equal(initial.documento.contenidoActual, 'FARO V1');
+  assert.equal(initial.documento.estado, 'PUBLICADO');
+  // Los cambios de estado quedan en su propio historial, sin crear versiones de contenido.
+  assert.deepEqual(initial.documento.cambiosEstado.map(c => c.hacia), ['PUBLICADO', 'EN_REVISION']);
   assert.deepEqual(initial.versiones.map(v => v.numeroVersion), [1]);
   const propose = (content, versionBase) => req('/propuestas', 'POST', { documentoId: id, contenidoPropuesto: content, mensaje: 'Motivo ficticio', versionBase }, analyst.token);
   assert.equal((await propose('Sin base')).status, 400);

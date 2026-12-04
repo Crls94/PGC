@@ -1,10 +1,20 @@
 import { Response } from "express";
 import prisma from "../config/db.js";
 import { AuthRequest } from "../middlewares/auth.middleware.js";
-import { EstadoPropuesta, Prisma } from "@prisma/client";
+import { EstadoDocumento, EstadoPropuesta, Prisma, Rol } from "@prisma/client";
+import { puedeProponer, puedeVer } from "../services/permisos.js";
+
+const SOLO_PUBLICADOS = "Solo se pueden proponer cambios sobre documentos publicados. Un borrador lo edita su autor directamente.";
 
 class ProposalError extends Error {
   constructor(public status: number, message: string) { super(message); }
+}
+
+// Separación de funciones: quien propone un cambio no puede decidir sobre él.
+function impedirAutoRevision(autorId: string, req: AuthRequest): void {
+  if (autorId === req.user!.id) {
+    throw new ProposalError(403, "No puedes revisar tu propia propuesta: debe decidirla otro Revisor o Administrador.");
+  }
 }
 
 function respondError(res: Response, error: unknown): void {
@@ -31,7 +41,8 @@ export async function crearPropuesta(req: AuthRequest, res: Response): Promise<v
       const documento = await tx.documento.findUnique({
         where: { id: documentoId }, include: { versiones: { orderBy: { numeroVersion: "desc" }, take: 1 } },
       });
-      if (!documento) throw new ProposalError(404, "El documento a modificar no existe");
+      if (!documento || !puedeVer(documento, req.user!)) throw new ProposalError(404, "El documento a modificar no existe");
+      if (!puedeProponer(documento, req.user!)) throw new ProposalError(409, SOLO_PUBLICADOS);
       if (documento.versiones[0]?.numeroVersion !== versionBase) {
         throw new ProposalError(409, "El documento cambió. Recarga su última versión antes de enviar la propuesta.");
       }
@@ -48,7 +59,10 @@ export async function listarPropuestas(req: AuthRequest, res: Response): Promise
   try {
     const estado = req.query.estado ? String(req.query.estado) : undefined;
     const documentoId = req.query.documentoId ? String(req.query.documentoId) : undefined;
-    const where: Prisma.PropuestaCambioWhereInput = {};
+    // Un Analista ve sus propuestas y las que se hacen sobre sus documentos; Revisor y Admin ven todas.
+    const where: Prisma.PropuestaCambioWhereInput = req.user!.rol === Rol.ANALISTA
+      ? { OR: [{ autorId: req.user!.id }, { documento: { autorId: req.user!.id } }] }
+      : {};
     if (estado && Object.values(EstadoPropuesta).includes(estado as EstadoPropuesta)) where.estado = estado as EstadoPropuesta;
     if (documentoId) where.documentoId = documentoId;
     const propuestas = await prisma.propuestaCambio.findMany({
@@ -56,10 +70,17 @@ export async function listarPropuestas(req: AuthRequest, res: Response): Promise
       include: {
         autor: { select: { id: true, nombre: true, email: true, rol: true } },
         revisor: { select: { id: true, nombre: true, email: true, rol: true } },
-        documento: { select: { id: true, titulo: true, contenidoActual: true } },
+        documento: { select: {
+          id: true, titulo: true, contenidoActual: true, estado: true,
+          versiones: { orderBy: { numeroVersion: "desc" }, take: 1, select: { numeroVersion: true } },
+        } },
       },
     });
-    res.json({ total: propuestas.length, propuestas });
+    // `versionActual` permite marcar en la bandeja las propuestas con base desactualizada.
+    const resultado = propuestas.map(({ documento: { versiones, ...documento }, ...propuesta }) => ({
+      ...propuesta, documento: { ...documento, versionActual: versiones[0]?.numeroVersion ?? null },
+    }));
+    res.json({ total: resultado.length, propuestas: resultado });
   } catch (error) { respondError(res, error); }
 }
 
@@ -74,7 +95,11 @@ export async function aprobarPropuesta(req: AuthRequest, res: Response): Promise
         include: { documento: { include: { versiones: { orderBy: { numeroVersion: "desc" }, take: 1 } } } },
       });
       if (!propuesta) throw new ProposalError(404, "Propuesta no encontrada");
+      impedirAutoRevision(propuesta.autorId, req);
       if (propuesta.estado !== EstadoPropuesta.PENDIENTE) throw new ProposalError(409, "La propuesta ya fue evaluada");
+      if (propuesta.documento.estado !== EstadoDocumento.PUBLICADO) {
+        throw new ProposalError(409, "El documento ya no está publicado: devuelve o cierra la propuesta.");
+      }
       const actual = propuesta.documento.versiones[0]?.numeroVersion;
       if (propuesta.versionBase == null || propuesta.versionBase !== actual) {
         throw new ProposalError(409, "La propuesta se basa en una versión antigua o desconocida. Envía una nueva sobre la versión vigente.");
@@ -101,6 +126,7 @@ export async function rechazarPropuesta(req: AuthRequest, res: Response): Promis
     const resultado = await prisma.$transaction(async tx => {
       const propuesta = await tx.propuestaCambio.findUnique({ where: { id } });
       if (!propuesta) throw new ProposalError(404, "Propuesta no encontrada");
+      impedirAutoRevision(propuesta.autorId, req);
       const decision = await tx.propuestaCambio.updateMany({
         where: { id, estado: EstadoPropuesta.PENDIENTE },
         data: {
@@ -123,6 +149,7 @@ export async function devolverPropuesta(req: AuthRequest, res: Response): Promis
       const id = String(req.params.id);
       const existing = await tx.propuestaCambio.findUnique({ where: { id } });
       if (!existing) throw new ProposalError(404, 'Propuesta no encontrada');
+      impedirAutoRevision(existing.autorId, req);
       const result = await tx.propuestaCambio.updateMany({ where: { id, estado: EstadoPropuesta.PENDIENTE }, data: {
         estado: EstadoPropuesta.DEVUELTA, comentarioRevision: comentarioRevision.trim(), revisorId: req.user!.id, revisadoEn: new Date(),
       } });
@@ -143,6 +170,7 @@ export async function reenviarPropuesta(req: AuthRequest, res: Response): Promis
       if (!existing) throw new ProposalError(404, 'Propuesta no encontrada');
       if (existing.autorId !== req.user!.id) throw new ProposalError(403, 'Solo el autor puede corregir y reenviar');
       if (existing.estado !== EstadoPropuesta.DEVUELTA) throw new ProposalError(409, 'Solo se pueden corregir propuestas devueltas');
+      if (existing.documento.estado !== EstadoDocumento.PUBLICADO) throw new ProposalError(409, SOLO_PUBLICADOS);
       const current = existing.documento.versiones[0]?.numeroVersion;
       if (versionBase !== current) throw new ProposalError(409, 'El documento cambió. Recarga y revisa su versión vigente');
       if (existing.versionBase !== current && baseRevisada !== true) throw new ProposalError(400, 'Debes confirmar que revisaste la nueva versión base');

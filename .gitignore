@@ -5,3 +5,6 @@ __pycache__/
 .env
 dist/
 *.tsbuildinfo
+
+# Configuración local del asistente de código (permisos y preferencias por persona)
+.claude/

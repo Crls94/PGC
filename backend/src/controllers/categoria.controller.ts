@@ -15,16 +15,20 @@ export async function listarCategorias(_req: Request, res: Response): Promise<vo
     res.json({ categorias });
   } catch (error: any) {
     console.error("Error al listar categorías:", error);
-    res.status(500).json({ message: "Error al obtener categorías", error: error.message });
+    res.status(500).json({ message: "Error al obtener categorías" });
   }
 }
 
 export async function crearCategoria(req: Request, res: Response): Promise<void> {
   try {
-    const { nombre, descripcion } = req.body;
+    const { nombre, descripcion } = req.body ?? {};
 
-    if (!nombre || !nombre.trim()) {
+    if (typeof nombre !== "string" || !nombre.trim()) {
       res.status(400).json({ message: "El nombre de la categoría es obligatorio" });
+      return;
+    }
+    if (descripcion !== undefined && descripcion !== null && typeof descripcion !== "string") {
+      res.status(400).json({ message: "La descripción debe ser un texto" });
       return;
     }
 
@@ -47,7 +51,7 @@ export async function crearCategoria(req: Request, res: Response): Promise<void>
     res.status(201).json({ message: "Categoría creada exitosamente", categoria: nueva });
   } catch (error: any) {
     console.error("Error al crear categoría:", error);
-    res.status(500).json({ message: "Error al crear categoría", error: error.message });
+    res.status(500).json({ message: "Error al crear categoría" });
   }
 }
 
@@ -59,21 +63,21 @@ export async function listarEtiquetas(_req: Request, res: Response): Promise<voi
     res.json({ etiquetas });
   } catch (error: any) {
     console.error("Error al listar etiquetas:", error);
-    res.status(500).json({ message: "Error al obtener etiquetas", error: error.message });
+    res.status(500).json({ message: "Error al obtener etiquetas" });
   }
 }
 
 export async function crearEtiqueta(req: Request, res: Response): Promise<void> {
   try {
-    const { nombre } = req.body;
+    const { nombre } = req.body ?? {};
 
-    if (!nombre || !nombre.trim()) {
+    if (typeof nombre !== "string" || !nombre.trim()) {
       res.status(400).json({ message: "El nombre de la etiqueta es obligatorio" });
       return;
     }
 
-    const existente = await prisma.etiqueta.findUnique({
-      where: { nombre: nombre.trim().toLowerCase() },
+    const existente = await prisma.etiqueta.findFirst({
+      where: { nombre: { equals: nombre.trim(), mode: "insensitive" } },
     });
 
     if (existente) {
@@ -82,12 +86,12 @@ export async function crearEtiqueta(req: Request, res: Response): Promise<void> 
     }
 
     const nueva = await prisma.etiqueta.create({
-      data: { nombre: nombre.trim().toLowerCase() },
+      data: { nombre: nombre.trim() },
     });
 
     res.status(201).json({ message: "Etiqueta creada", etiqueta: nueva });
   } catch (error: any) {
     console.error("Error al crear etiqueta:", error);
-    res.status(500).json({ message: "Error al crear etiqueta", error: error.message });
+    res.status(500).json({ message: "Error al crear etiqueta" });
   }
 }

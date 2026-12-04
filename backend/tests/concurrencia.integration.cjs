@@ -1,2 +1,75 @@
-﻿const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),path=require('path'),os=require('os');
-test('permisos integrados y carreras edición/restauración/aprobación',async()=>{const c=JSON.parse(fs.readFileSync(path.join(os.tmpdir(),'pgc-demo-local.json')));async function req(p,m='GET',body,token){const r=await fetch('http://127.0.0.1:4014/api'+p,{method:m,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()};}const a=(await req('/auth/login','POST',{email:c.email,password:c.password})).data,r=(await req('/auth/login','POST',{email:c.reviewerEmail,password:c.reviewerPassword})).data;assert.equal((await req('/auth/me','GET',undefined,'invalid')).status,401);const created=await req('/documentos','POST',{titulo:'Desechable concurrencia',contenido:'v1',estado:'PUBLICADO'},a.token);assert.equal(created.status,201);assert.equal(created.data.documento.estado,'BORRADOR');const id=created.data.documento.id,p='/documentos/'+id;try{assert.equal((await req(p,'PUT',{contenido:'ajeno'},r.token)).status,403);assert.equal((await req(p,'PUT',{estado:'PUBLICADO'},a.token)).status,403);assert.equal((await req(p+'/restaurar/none','POST',{},a.token)).status,403);assert.equal((await req(p,'PUT',{versionEsperada:'1'},a.token)).status,400);for(const scenario of ['edit-edit','edit-restore','edit-approve']){const d=(await req(p,'GET',undefined,a.token)).data.documento;const v=d.versiones[0].numeroVersion;let second;if(scenario==='edit-edit')second=()=>req(p,'PUT',{contenido:'segundo',versionEsperada:v},a.token);if(scenario==='edit-restore')second=()=>req(p+'/restaurar/'+d.versiones.at(-1).id,'POST',{versionEsperada:v},r.token);if(scenario==='edit-approve'){const prop=await req('/propuestas','POST',{documentoId:id,contenidoPropuesto:'aprobado',mensaje:'Carrera',versionBase:v},a.token);assert.equal(prop.status,201);second=()=>req('/propuestas/'+prop.data.propuesta.id+'/aprobar','PUT',{},r.token);}const responses=await Promise.all([req(p,'PUT',{contenido:'primero',versionEsperada:v},a.token),second()]);assert.deepEqual(responses.map(x=>x.status).sort(),[200,409],JSON.stringify(responses));const after=(await req(p,'GET',undefined,a.token)).data.documento;assert.equal(after.versiones[0].numeroVersion,v+1);assert.equal((await req(p,'PUT',{contenido:'viejo',versionEsperada:v},a.token)).status,409);} }finally{assert.equal((await req(p,'DELETE',undefined,a.token)).status,200);}});
+﻿const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { iniciarApiAislada } = require("./helpers/api-aislada.cjs");
+
+// Operaciones simultáneas sobre el mismo documento: exactamente una gana (200) y la
+// otra recibe 409, sin versiones duplicadas ni contenido mezclado.
+// Requiere `npm run build` y DATABASE_URL hacia una base pgc_permissions_test_* migrada.
+test("carreras de edición, restauración y decisiones sobre propuestas", async (t) => {
+  const { request, makeUser, makeDoc, estadoDoc, prisma } = await iniciarApiAislada(t, { port: 4005 });
+  const autor = await makeUser("ANALISTA");
+  const otroAnalista = await makeUser("ANALISTA");
+  const revisor = await makeUser("REVISOR");
+  const estados = (responses) => responses.map((r) => r.status).sort();
+
+  await t.test("validaciones previas", async () => {
+    assert.equal((await request("/auth/me", "GET", undefined, "token-invalido")).status, 401);
+    const doc = await makeDoc("BORRADOR", autor);
+    assert.equal((await request(`/documentos/${doc.id}`, "PUT", { contenido: "x", versionEsperada: "1" }, autor)).status, 400);
+    assert.deepEqual(await estadoDoc(doc.id), { contenido: "Original", estado: "BORRADOR", versiones: 1 });
+  });
+
+  await t.test("edición contra edición en un borrador", async () => {
+    const doc = await makeDoc("BORRADOR", autor);
+    const path = `/documentos/${doc.id}`;
+    const responses = await Promise.all(["primero", "segundo"].map((contenido) =>
+      request(path, "PUT", { contenido, versionEsperada: 1 }, autor)));
+    assert.deepEqual(estados(responses), [200, 409], JSON.stringify(responses));
+    const ganador = responses.find((r) => r.status === 200).body.documento.contenidoActual;
+    assert.deepEqual(await estadoDoc(doc.id), { contenido: ganador, estado: "BORRADOR", versiones: 2 });
+    // Una pantalla que sigue en la versión 1 ya no puede guardar.
+    assert.equal((await request(path, "PUT", { contenido: "viejo", versionEsperada: 1 }, autor)).status, 409);
+  });
+
+  await t.test("edición contra restauración en un borrador", async () => {
+    const doc = await makeDoc("BORRADOR", autor);
+    const path = `/documentos/${doc.id}`;
+    assert.equal((await request(path, "PUT", { contenido: "v2", versionEsperada: 1 }, autor)).status, 200);
+    const responses = await Promise.all([
+      request(path, "PUT", { contenido: "v3", versionEsperada: 2 }, autor),
+      request(`${path}/restaurar/${doc.versiones[0].id}`, "POST", { versionEsperada: 2 }, autor),
+    ]);
+    assert.deepEqual(estados(responses), [200, 409], JSON.stringify(responses));
+    const final = await estadoDoc(doc.id);
+    assert.equal(final.versiones, 3);
+    assert.ok(["v3", "Original"].includes(final.contenido));
+  });
+
+  await t.test("dos aprobaciones simultáneas sobre la misma versión base", async () => {
+    const doc = await makeDoc("PUBLICADO", autor);
+    const ids = [];
+    for (const contenido of ["CONCURRENCIA A", "CONCURRENCIA B"]) {
+      const created = await request("/propuestas", "POST", { documentoId: doc.id, contenidoPropuesto: contenido, mensaje: "Carrera", versionBase: 1 }, otroAnalista);
+      assert.equal(created.status, 201);
+      ids.push(created.body.propuesta.id);
+    }
+    const responses = await Promise.all(ids.map((id) => request(`/propuestas/${id}/aprobar`, "PUT", {}, revisor)));
+    assert.deepEqual(estados(responses), [200, 409], JSON.stringify(responses));
+    const ganador = responses.find((r) => r.status === 200).body.documento.contenidoActual;
+    assert.deepEqual(await estadoDoc(doc.id), { contenido: ganador, estado: "PUBLICADO", versiones: 2 });
+    const pendientes = await prisma.propuestaCambio.count({ where: { id: { in: ids }, estado: "PENDIENTE" } });
+    assert.equal(pendientes, 1, "La perdedora sigue pendiente y ya no se puede aprobar");
+  });
+
+  await t.test("aprobar y rechazar la misma propuesta a la vez", async () => {
+    const doc = await makeDoc("PUBLICADO", autor);
+    const created = await request("/propuestas", "POST", { documentoId: doc.id, contenidoPropuesto: "DECISIÓN ÚNICA", mensaje: "Carrera", versionBase: 1 }, otroAnalista);
+    const id = created.body.propuesta.id;
+    const responses = await Promise.all(["aprobar", "rechazar"].map((accion) => request(`/propuestas/${id}/${accion}`, "PUT", {}, revisor)));
+    assert.deepEqual(estados(responses), [200, 409], JSON.stringify(responses));
+    const { estado } = await prisma.propuestaCambio.findUniqueOrThrow({ where: { id } });
+    const final = await estadoDoc(doc.id);
+    assert.equal(final.versiones, estado === "APROBADA" ? 2 : 1);
+    assert.equal(final.contenido, estado === "APROBADA" ? "DECISIÓN ÚNICA" : "Original");
+  });
+});

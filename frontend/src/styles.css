@@ -128,7 +128,7 @@ details>button{max-width:calc(100% - 32px)}
 .editor-help p{font-size:13px;color:var(--muted)}
 .editor-help ol{padding-left:18px;font-size:13px;line-height:2}
 .catalog-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-.catalog-grid form{padding:24px;border:1px solid var(--line);border-radius:6px;background:#fafcfb;margin:0}
+.catalog-grid form{padding:24px;border:1px solid var(--line);border-radius:6px;background:#fafcfb;margin:0;align-content:start}
 .catalog-grid h2{padding-bottom:16px;border-bottom:1px solid var(--line)}
 .document-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
 .document-actions details{min-width:0;width:100%;margin:0}
@@ -200,3 +200,36 @@ footer{padding:20px 16px}
 .review-grid>div{min-width:0}
 
 .document-proposals{list-style:none;padding:0}.document-proposals>li{padding:20px;border:1px solid var(--line);border-radius:6px;margin:12px 0}main:focus{outline:none}.diff-added:before{content:'+ ';font-weight:700}.diff-removed:before{content:'− ';font-weight:700}
+
+/* ── Espaciado integrado de upstream (e306011) ───────────────────────────
+   Solo propiedades de espaciado que el rediseño no había modificado; colores y
+   tipografía del rediseño se conservan. La cabecera y la navegación conservan el rediseño (la nav vive en la cabecera). */
+.eyebrow > span { height: 6px; }
+.status-description { min-height: 38px; line-height: 1.7; margin: 0 0 18px; }
+.demo form { margin: 22px 0; }
+.demo label { gap: 8px; margin-bottom: 16px; }
+.demo form label { margin-bottom: 0; }
+.demo input { padding: 12px 14px; }
+.demo select { padding: 12px 14px; }
+.demo textarea { padding: 12px 14px; line-height: 1.6; }
+.tag-selector-group { display: grid; gap: 16px; }
+.filter-bar { margin: 22px 0 26px; }
+.filter-bar label { margin-bottom: 0; }
+.filter-bar .filter-button { margin: 0; height: 45px; }
+.error { margin: 16px 0; }
+.results p { margin: 6px 0 0; }
+.document > p { margin: 6px 0 0; }
+.actions { margin: 22px 0; }
+.compare-form { padding-top: 24px; margin-top: 24px; }
+.diff-result { margin-top: 20px; }
+@media (max-width: 760px) {
+  .session { gap: 8px; }
+  .status-card { padding: 22px; }
+}
+
+/* Listas de casillas (etiquetas y documentos relacionados al crear): un clic marca y otro desmarca. */
+.check-list-group{min-width:0;margin:0;padding:12px 16px 14px;border:1px solid var(--line);border-radius:6px}
+.check-list-group legend{padding:0 6px;font-size:13px;font-weight:600}
+.check-list{display:flex;flex-wrap:wrap;gap:8px 18px;max-height:184px;overflow:auto;padding-top:4px}
+.check-list .check-option{display:flex;align-items:center;gap:8px;margin:0;font-weight:400;cursor:pointer}
+.check-list-group .check-list-clear{margin:12px 0 0}
