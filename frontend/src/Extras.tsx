@@ -2,6 +2,7 @@ export { DocumentActions } from './DocumentActions';
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiRequest, authService, categoryService } from './services/api';
 import type { Etiqueta } from './types';
+import { CheckList } from './CheckList';
 type Props = { fail: (e: unknown) => void };
 export function TagSelector({ fail }: Props) {
   const [tags, setTags] = useState<Etiqueta[]>([]);
@@ -16,12 +17,9 @@ export function TagSelector({ fail }: Props) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [attempt]);
-  // Presentación de upstream (grupo, selector múltiple y ayudas); lógica de reintento de HEAD.
   return <div className="tag-selector-group">
-    <label>Etiquetas existentes (puedes seleccionar varias)
-      <select multiple name="etiquetaSeleccionada" className="multi-select" disabled={loading || !!error} size={Math.min(6, Math.max(3, tags.length))}>
-        {tags.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
-      </select></label>
+    {tags.length > 0 && <CheckList legend="Etiquetas existentes (marca o desmarca con un clic)" name="etiquetaSeleccionada"
+      options={tags.map(t => ({ value: t.nombre, label: t.nombre }))} disabled={loading || !!error} />}
     {loading && <p role="status">Cargando etiquetas…</p>}
     {error && <div role="alert">{error} <button type="button" className="secondary" onClick={() => setAttempt(n => n + 1)}>Reintentar etiquetas</button></div>}
     {!loading && !error && tags.length === 0 && <p>No hay etiquetas existentes.</p>}

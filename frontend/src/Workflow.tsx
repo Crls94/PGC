@@ -1,6 +1,7 @@
 import { StateBadge } from './Visual';
 import { DocumentActions, TagSelector } from './Extras';
 import { Correction } from './Correction';
+import { CheckList } from './CheckList';
 import { documentSnapshot } from './documentSnapshot';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, categoryService, documentService, proposalService } from './services/api';
@@ -50,7 +51,8 @@ export function CreateDocument({ fail }: Props) {
       <label>Contenido<textarea name="contenido" required rows={8} /></label>
       <label>Categoría<select name="categoriaId" disabled={loading || categoryError}><option value="">Sin categoría</option>{categories.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></label>
       <TagSelector fail={fail} />
-      <label>Documentos relacionados<select name="relacionados" multiple size={Math.min(5, Math.max(2, relatedDocuments.length))} disabled={loading || relatedDocuments.length === 0}>{relatedDocuments.map(d => <option key={d.id} value={d.id}>{d.titulo}</option>)}</select></label>
+      {relatedDocuments.length > 0 && <CheckList legend="Documentos relacionados (marca o desmarca con un clic)" name="relacionados"
+        options={relatedDocuments.map(d => ({ value: d.id, label: d.titulo }))} disabled={loading} />}
       {!loading && relatedDocuments.length === 0 && <p>Aún no hay documentos para relacionar.</p>}
       {!loading && !categoryError && categories.length === 0 && <p>No hay categorías disponibles. Puedes crear el documento sin categoría.</p>}
       <button disabled={busy || loading || categoryError}>{busy ? 'Guardando…' : 'Guardar documento'}</button>
@@ -74,6 +76,8 @@ export function DocumentWorkflow({ initial, user, fail }: Props & { initial: Doc
   const [v2, setV2] = useState<number | null>(null);
   const [diff, setDiff] = useState<Diff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
+  // Mensaje final cuando el usuario devolvió a borrador un documento que ya no puede ver.
+  const [lostAccess, setLostAccess] = useState('');
   useEffect(() => {
     let active = true;
     Promise.all([documentService.obtenerVersiones(doc.id), proposalService.listar({ documentoId: doc.id })]).then(([v, p]) => {
@@ -118,11 +122,16 @@ export function DocumentWorkflow({ initial, user, fail }: Props & { initial: Doc
     try { setDiff(await documentService.compararDiff(doc.id, v1, v2)); }
     catch (e) { fail(e); } finally { setDiffLoading(false); }
   }
+  if (lostAccess) return <div className="workflow-section">
+    <h1>{doc.titulo}</h1>
+    <p className="success-banner" role="status">{lostAccess}</p>
+    <a href="#/buscar">Volver a la búsqueda</a>
+  </div>;
   return <>
     <h1>{doc.titulo}</h1><div className="document-meta"><StateBadge state={doc.estado} /><span>{doc.autor?.nombre}</span><span>{doc.categoria?.nombre || 'Sin categoría'}</span></div>
     {!!doc.etiquetas?.length && <p>Etiquetas: {doc.etiquetas.map(e => typeof e === 'string' ? e : e.nombre).join(', ')}</p>}
     {!!doc.relaciones?.length && <p>Relacionados: {doc.relaciones.map((r, i) => <span key={r.id}>{i > 0 && ', '}<a href={`#/documentos/${r.id}`}>{r.titulo}</a></span>)}</p>}
-    <DocumentActions doc={doc} user={user} fail={fail} refresh={() => refresh(true)} versions={versions} /><div className="document-reading-grid"><section className="reading-panel"><h2>Contenido vigente</h2><div className="document-content">{doc.contenidoActual}</div>
+    <DocumentActions doc={doc} user={user} fail={fail} refresh={() => refresh(true)} versions={versions} onLostAccess={setLostAccess} /><div className="document-reading-grid"><section className="reading-panel"><h2>Contenido vigente</h2><div className="document-content">{doc.contenidoActual}</div>
     <button className="secondary" onClick={() => void refresh()} disabled={busy}>Actualizar documento e historial</button>
     {notice && <p role="status">{notice}</p>}
     {conflict && <p role="alert" className="error">{conflict}</p>}
@@ -207,7 +216,10 @@ export function ReviewInbox({ fail, user }: Props & { user: Usuario }) {
       } else fail(e);
     } finally { setBusy(false); }
   }
-  const stale = selected && (selected.versionBase == null || selected.versionBase !== version);
+  // La base solo importa mientras la propuesta sigue abierta. Una aprobada siempre queda con base
+  // antigua (su aprobación creó la versión siguiente) y no debe mostrarse como bloqueada.
+  const open = selected?.estado === 'PENDIENTE' || selected?.estado === 'DEVUELTA';
+  const stale = selected && open && (selected.versionBase == null || selected.versionBase !== version);
   // Separación de funciones: nadie decide sobre su propia propuesta (el backend también lo impide).
   const own = selected?.autorId === user.id;
   const canDecide = user.rol !== 'ANALISTA' && !own;
@@ -227,7 +239,8 @@ export function ReviewInbox({ fail, user }: Props & { user: Usuario }) {
       {selected.comentarioRevision && <p className="observation">Observación de revisión: {selected.comentarioRevision}</p>}
       {user.rol === 'ANALISTA' && <p>Solo un Revisor o Administrador puede aprobar, rechazar o devolver.</p>}
       {user.rol !== 'ANALISTA' && own && <p className="muted">No puedes revisar tu propia propuesta: debe decidirla otro Revisor o Administrador.</p>}
-      {selected.estado !== 'PENDIENTE' && <p>No se puede decidir: la propuesta está {selected.estado}. Las devueltas requieren corrección y reenvío del autor.</p>}
+      {(selected.estado === 'APROBADA' || selected.estado === 'RECHAZADA') && <p className="observation">Esta propuesta ya fue {selected.estado === 'APROBADA' ? 'aprobada' : 'rechazada'}{selected.revisor ? ` por ${selected.revisor.nombre}` : ''} y se conserva como historial. No requiere ninguna acción.{selected.estado === 'APROBADA' ? ' Su contenido ya forma parte del documento; consulta la versión que creó en el historial.' : ''}</p>}
+      {selected.estado === 'DEVUELTA' && <p>No se puede decidir: la propuesta está DEVUELTA. Su autor debe corregirla y reenviarla.</p>}
       {selected.estado === 'DEVUELTA' && selected.autorId === user.id && <Correction key={selected.id} proposal={selected} fail={fail} done={reload} />}
       {canDecide && selected.estado === 'PENDIENTE' && <label>Comentario de revisión<textarea value={comment} onChange={e => setComment(e.target.value)} rows={2} /></label>}
       {user.rol !== "ANALISTA" && <div className="actions"><button disabled={busy || !canDecide || !!stale || selected.estado !== "PENDIENTE"} onClick={() => void decide('aprobar')}>{stale ? 'Aprobación bloqueada: base antigua' : busy ? 'Procesando…' : 'Aprobar propuesta'}</button>

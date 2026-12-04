@@ -6,9 +6,16 @@ const ESTADOS: Record<EstadoDocumento, string> = { BORRADOR: 'Borrador', EN_REVI
 // Sin permisos calculados por el backend no se ofrece ninguna acción.
 const SIN_PERMISOS: PermisosDocumento = { editar: false, eliminar: false, restaurar: false, proponer: false, estadosPermitidos: [] };
 
-export function DocumentActions({ doc, user, versions, refresh, fail }: {
+// Un borrador solo lo ven su autor y ADMIN (misma regla que `puedeVer` en el backend).
+export function veBorrador(doc: Pick<Documento, 'autorId'>, user: Pick<Usuario, 'id' | 'rol'>): boolean {
+  return user.rol === 'ADMIN' || doc.autorId === user.id;
+}
+
+export function DocumentActions({ doc, user, versions, refresh, fail, onLostAccess }: {
   doc: Documento; user: Usuario; versions: VersionDocumento[];
   refresh: () => Promise<void>; fail: (error: unknown) => void;
+  // Se llama cuando un cambio de estado deja el documento fuera del alcance del usuario.
+  onLostAccess?: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -72,6 +79,20 @@ export function DocumentActions({ doc, user, versions, refresh, fail }: {
     event.preventDefault();
     if (busy || !nextState || expected == null) return;
     const estado = nextState, mensajeCambio = stateReason.trim() || undefined;
+    // Devolver a borrador un documento ajeno (Revisor): el cambio se guarda, pero el usuario
+    // deja de verlo. No se relee el documento, que respondería «no encontrado».
+    if (estado === 'BORRADOR' && !veBorrador(doc, user)) {
+      setBusy(true); setError(''); setNotice('');
+      documentService.actualizar(doc.id, { estado, mensajeCambio, versionEsperada: expected })
+        .then(() => {
+          setNextState(''); setStateReason('');
+          const message = `Documento devuelto a borrador${mensajeCambio ? ` con el motivo «${mensajeCambio}»` : ''}. Su autor ya puede seguir editándolo; mientras sea borrador solo lo ven su autor y los administradores.`;
+          if (onLostAccess) onLostAccess(message); else setNotice(message);
+        })
+        .catch(e => { setError(e instanceof Error ? e.message : 'No se pudo guardar.'); fail(e); })
+        .finally(() => setBusy(false));
+      return;
+    }
     void run(async () => {
       await documentService.actualizar(doc.id, { estado, mensajeCambio, versionEsperada: expected });
       setNextState(''); setStateReason('');

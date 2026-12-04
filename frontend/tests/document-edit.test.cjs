@@ -158,3 +158,39 @@ test('los campos se bloquean durante el guardado y se sincronizan al completarlo
   assert.equal(h.field('motivo').props.value, '');
   assert.equal(h.field('contenido').props.disabled, false);
 });
+
+// Un Revisor que devuelve a borrador un documento ajeno deja de poder verlo.
+function enRevision(h, user, estado) {
+  const reviewer = { editar: false, eliminar: false, restaurar: false, proponer: false, estadosPermitidos: ['PUBLICADO', 'BORRADOR'] };
+  const lost = [], refreshes = [];
+  h.props.user = user;
+  h.props.doc = { ...document(1), estado: 'EN_REVISION', autorId: 'user', permisos: reviewer };
+  h.props.refresh = async () => { refreshes.push(true); };
+  h.props.onLostAccess = message => lost.push(message);
+  h.render();
+  h.change('estadoNuevo', estado); h.change('motivoEstado', 'Continúa editando');
+  return { lost, refreshes };
+}
+
+test('devolver a borrador un documento ajeno confirma el cambio sin releer el documento', async () => {
+  const h = setup();
+  const { lost, refreshes } = enRevision(h, { id: 'rev', rol: 'REVISOR' }, 'BORRADOR');
+  h.forms()[0].props.onSubmit({ preventDefault() {} });
+  await new Promise(r => setImmediate(r)); h.render();
+  assert.equal(h.calls[0][1].estado, 'BORRADOR');
+  assert.equal(refreshes.length, 0, 'No se pide un documento que ya no es visible');
+  assert.equal(lost.length, 1);
+  assert.match(lost[0], /devuelto a borrador con el motivo «Continúa editando»/);
+  assert.equal(h.errors.length, 0);
+});
+
+test('publicar, o devolver como autor o ADMIN, sí relee el documento', async () => {
+  for (const [user, estado] of [[{ id: 'rev', rol: 'REVISOR' }, 'PUBLICADO'], [{ id: 'user', rol: 'ANALISTA' }, 'BORRADOR'], [{ id: 'adm', rol: 'ADMIN' }, 'BORRADOR']]) {
+    const h = setup();
+    const { lost, refreshes } = enRevision(h, user, estado);
+    h.forms()[0].props.onSubmit({ preventDefault() {} });
+    await new Promise(r => setImmediate(r)); h.render();
+    assert.equal(refreshes.length, 1, `${user.rol} → ${estado}`);
+    assert.equal(lost.length, 0, `${user.rol} → ${estado}`);
+  }
+});
